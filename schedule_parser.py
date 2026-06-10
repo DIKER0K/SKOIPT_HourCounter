@@ -637,19 +637,68 @@ def parse_documents(file_paths: list[str]) -> dict[str, Any]:
     }
 
 
-def load_manual_occurrences(csv_path: str) -> tuple[list[dict[str, Any]], list[str]]:
-    path = Path(csv_path).expanduser().resolve()
-    if not path.exists():
+def resolve_extras_sources(extras_path: str) -> list[Path]:
+    """Возвращает CSV-файлы ручных корректировок.
+
+    Основной режим: пользователь выбирает папку extras, и программа читает
+    все CSV-файлы внутри нее. Имя каждого файла используется как ФИО
+    преподавателя, если колонка teacher в строке не заполнена.
+
+    Для совместимости старый одиночный extras.csv тоже можно прочитать,
+    если явно передать путь к этому файлу.
+    """
+    path = Path(extras_path or "extras").expanduser().resolve()
+
+    if path.exists() and path.is_dir():
+        return sorted(
+            item for item in path.glob("*.csv")
+            if item.is_file() and not item.name.startswith("~$")
+        )
+
+    if path.exists() and path.is_file():
+        return [path]
+
+    # Если выбран новый путь по умолчанию "extras", но папка еще не создана,
+    # старый extras.csv читаем как временный fallback.
+    if path.name == "extras":
+        legacy_path = path.with_suffix(".csv")
+        if legacy_path.exists() and legacy_path.is_file():
+            return [legacy_path]
+
+    return []
+
+
+def load_manual_occurrences(extras_path: str) -> tuple[list[dict[str, Any]], list[str]]:
+    sources = resolve_extras_sources(extras_path)
+    if not sources:
         return [], []
 
     manual_entries: list[dict[str, Any]] = []
     warnings: list[str] = []
 
+    for source_path in sources:
+        file_entries, file_warnings = load_manual_occurrences_file(source_path)
+        manual_entries.extend(file_entries)
+        warnings.extend(file_warnings)
+
+    return manual_entries, warnings
+
+
+def load_manual_occurrences_file(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    manual_entries: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    default_teacher = normalize_teacher_name(path.stem)
+
     with path.open("r", encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file, delimiter=";")
-        required_columns = {"date", "teacher"}
+        required_columns = {"date"}
         if reader.fieldnames is None:
             return [], [f"{path.name}: пустой CSV с доп. занятиями."]
+
+        # В папке extras преподаватель берется из имени файла.
+        # В старом общем файле, если имя файла не является ФИО, колонка teacher обязательна.
+        if not default_teacher:
+            required_columns.add("teacher")
 
         missing_columns = required_columns - set(reader.fieldnames)
         if missing_columns:
@@ -666,10 +715,12 @@ def load_manual_occurrences(csv_path: str) -> tuple[list[dict[str, Any]], list[s
                 )
                 continue
 
-            teacher = normalize_teacher_name((row.get("teacher") or "").strip())
+            teacher_raw = (row.get("teacher") or "").strip()
+            teacher = normalize_teacher_name(teacher_raw) or default_teacher
             if not teacher:
                 warnings.append(
-                    f"{path.name}:{row_index}: не удалось разобрать преподавателя."
+                    f"{path.name}:{row_index}: не удалось разобрать преподавателя. "
+                    "Заполните колонку teacher или назовите файл как 'Фамилия И.О..csv'."
                 )
                 continue
 
@@ -743,11 +794,10 @@ def load_manual_occurrences(csv_path: str) -> tuple[list[dict[str, Any]], list[s
                     "actual_date": actual_date,
                     "hours": hours,
                     "reschedule_note": note or "Добавлено вручную",
-                    }
+                }
             )
 
     return manual_entries, warnings
-
 
 def summarize_hours(
     occurrences: list[dict[str, Any]],

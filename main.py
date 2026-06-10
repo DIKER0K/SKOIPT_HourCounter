@@ -19,8 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--extras",
-        default="extras.csv",
-        help="CSV с внеплановыми занятиями. По умолчанию: extras.csv",
+        default="extras",
+        help="Папка extras с CSV-файлами по преподавателям. По умолчанию: extras",
     )
     return parser
 

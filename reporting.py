@@ -173,7 +173,7 @@ def resolve_report_path(report_path: str | Path) -> Path:
     return candidate.resolve()
 
 
-def collect_report_data(file_paths: list[str], extras_path: str = "extras.csv") -> dict[str, Any]:
+def collect_report_data(file_paths: list[str], extras_path: str = "extras") -> dict[str, Any]:
     parsed = parse_documents(file_paths)
     manual_entries, manual_warnings = load_manual_occurrences(extras_path)
     manual_occurrences = [entry for entry in manual_entries if entry.get("action") == "add"]
@@ -214,7 +214,7 @@ def matches_removal_rule(occurrence: dict[str, Any], rule: dict[str, Any]) -> bo
     return True
 
 
-def list_teachers(file_paths: list[str], extras_path: str = "extras.csv") -> list[str]:
+def list_teachers(file_paths: list[str], extras_path: str = "extras") -> list[str]:
     parsed = collect_report_data(file_paths, extras_path)
     summary = summarize_hours(parsed["occurrences"])
     return list(summary["totals"].keys())
@@ -260,7 +260,7 @@ def build_report(
     file_paths: list[str],
     teacher: str | None = None,
     csv_path: str | None = None,
-    extras_path: str = "extras.csv",
+    extras_path: str = "extras",
 ) -> dict[str, Any]:
     parsed = collect_report_data(file_paths, extras_path)
     summary = summarize_hours(parsed["occurrences"], teacher_name=teacher)
