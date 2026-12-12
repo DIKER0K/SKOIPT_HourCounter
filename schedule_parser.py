@@ -630,11 +630,75 @@ def parse_documents(file_paths: list[str]) -> dict[str, Any]:
                 + ", ".join(missing_dates)
             )
 
+    warnings.extend(find_missing_weeks(parsed_documents))
+
     return {
         "documents": parsed_documents,
         "occurrences": all_occurrences,
         "warnings": warnings,
     }
+
+
+def find_missing_weeks(parsed_documents: list[dict[str, Any]]) -> list[str]:
+    """Находит пропущенные недели между самой ранней и самой поздней.
+
+    Неделя определяется по дате понедельника из каждого документа.
+    """
+    week_mondays: dict[date, str] = {}
+    for parsed_document in parsed_documents:
+        document: DocumentContext = parsed_document["document"]
+        monday = document_week_monday(document.week_dates)
+        if monday is None:
+            continue
+        week_mondays.setdefault(monday, document.title)
+
+    return missing_weeks_from_mondays(week_mondays)
+
+
+def document_week_monday(week_dates: dict[str, date | None]) -> date | None:
+    monday = next(
+        (week_dates.get(day) for day in days_ru if week_dates.get(day)),
+        None,
+    )
+    if monday is None:
+        return None
+    return monday - timedelta(days=monday.weekday())
+
+
+def missing_weeks_from_mondays(week_mondays: dict[date, str]) -> list[str]:
+    if len(week_mondays) < 2:
+        return []
+
+    first_monday = min(week_mondays)
+    last_monday = max(week_mondays)
+
+    warnings: list[str] = []
+    current = first_monday
+    while current <= last_monday:
+        if current not in week_mondays:
+            week_end = current + timedelta(days=len(days_ru) - 1)
+            warnings.append(
+                "Не хватает расписания за неделю "
+                f"{format_date(current)} – {format_date(week_end)} "
+                f"(нет файла с датой {format_date(current)})."
+            )
+        current += timedelta(days=7)
+
+    return warnings
+
+
+def check_missing_weeks(file_paths: list[str]) -> list[str]:
+    """Быстрая проверка пропущенных недель без полного разбора занятий."""
+    week_mondays: dict[date, str] = {}
+    for file_path in file_paths:
+        _, context = build_document_context(file_path)
+        monday = document_week_monday(context.week_dates)
+        if monday is None:
+            continue
+        week_mondays.setdefault(monday, context.title)
+
+    return missing_weeks_from_mondays(week_mondays)
+
 
 
 def resolve_extras_sources(extras_path: str) -> list[Path]:

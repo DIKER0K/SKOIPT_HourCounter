@@ -13,7 +13,7 @@ from tkinter import ttk
 import customtkinter as ctk
 
 from reporting import build_report, list_teachers
-from schedule_parser import normalize_teacher_name
+from schedule_parser import check_missing_weeks, normalize_teacher_name
 
 
 ctk.set_appearance_mode("System")
@@ -446,16 +446,6 @@ class HourCounterApp(ctk.CTk):
         ctk.CTkButton(teachers_buttons, text="Все преподаватели", command=self.clear_teacher).grid(row=0, column=1, padx=(6, 0), sticky="ew")
         row += 1
 
-        ctk.CTkLabel(parent, text="XLSX").grid(row=row, column=0, padx=16, pady=(0, 6), sticky="w")
-        row += 1
-        csv_frame = ctk.CTkFrame(parent, fg_color="transparent")
-        csv_frame.grid(row=row, column=0, padx=16, pady=(0, 12), sticky="ew")
-        csv_frame.grid_columnconfigure(0, weight=1)
-        self.csv_entry = ctk.CTkEntry(csv_frame, placeholder_text="Необязательно. По умолчанию файл уйдет в папку reports/")
-        self.csv_entry.grid(row=0, column=0, padx=(0, 8), sticky="ew")
-        ctk.CTkButton(csv_frame, text="...", width=42, command=self.choose_csv).grid(row=0, column=1)
-        row += 1
-
         self.run_button = ctk.CTkButton(parent, text="Посчитать часы", height=42, command=self.run_report)
         self.run_button.grid(row=row, column=0, padx=16, pady=(6, 16), sticky="ew")
 
@@ -532,7 +522,6 @@ class HourCounterApp(ctk.CTk):
             return
         files = sorted(str(path.resolve()) for path in folder.glob("*.docx"))
         self.set_files(files)
-        self.status_label.configure(text=f"Найдено файлов: {len(files)}")
         if load_teachers_after_scan:
             self.load_teachers()
 
@@ -540,7 +529,6 @@ class HourCounterApp(ctk.CTk):
         selected = fd.askopenfilenames(title="Выберите файлы расписания", filetypes=[("DOCX files", "*.docx")])
         if selected:
             self.set_files([str(Path(item).resolve()) for item in selected])
-            self.status_label.configure(text=f"Выбрано файлов: {len(self.selected_files)}")
 
     def choose_extras(self) -> None:
         selected = fd.askdirectory(title="Выберите папку extras")
@@ -556,18 +544,42 @@ class HourCounterApp(ctk.CTk):
             return
         ExtrasEditorWindow(self, self._get_extras_path(), teacher)
 
-    def choose_csv(self) -> None:
-        selected = fd.asksaveasfilename(title="Сохранить XLSX", defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
-        if selected:
-            self.csv_entry.delete(0, "end")
-            self.csv_entry.insert(0, selected)
-
     def set_files(self, files: list[str]) -> None:
         self.selected_files = files
         self.files_box.configure(state="normal")
         self.files_box.delete("1.0", "end")
         self.files_box.insert("1.0", "\n".join(files) if files else "Файлы не выбраны.")
         self.files_box.configure(state="disabled")
+        self.check_weeks()
+
+    def check_weeks(self) -> None:
+        if not self.selected_files:
+            self._set_result_text("Здесь появится отчет.\n")
+            return
+        self.status_label.configure(text="Проверяю недели...")
+        files = list(self.selected_files)
+
+        def worker() -> None:
+            try:
+                missing = check_missing_weeks(files)
+            except Exception as exc:
+                self.after(0, lambda: self._handle_error(exc))
+                return
+            self.after(0, lambda: self._finish_check_weeks(missing))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_check_weeks(self, missing: list[str]) -> None:
+        if missing:
+            lines = ["Пропущены недели:"]
+            lines.extend(f"- {warning}" for warning in missing)
+            lines.append("")
+            lines.append("Нажмите «Посчитать часы» — расчет будет выполнен по имеющимся файлам.")
+            self._set_result_text("\n".join(lines) + "\n")
+            self.status_label.configure(text=f"Пропущено недель: {len(missing)}")
+        else:
+            self._set_result_text("Все недели на месте. Нажмите «Посчитать часы».\n")
+            self.status_label.configure(text="Все недели на месте.")
 
     def clear_teacher(self) -> None:
         self.teacher_combobox.set("")
@@ -607,7 +619,6 @@ class HourCounterApp(ctk.CTk):
                 result = build_report(
                     file_paths=self.selected_files,
                     teacher=self._get_teacher(),
-                    csv_path=self._get_csv_path(),
                     extras_path=self._get_extras_path(),
                 )
                 self.after(0, lambda: self._finish_report(result))
@@ -660,10 +671,6 @@ class HourCounterApp(ctk.CTk):
 
     def _get_teacher(self) -> str | None:
         value = self.teacher_combobox.get().strip()
-        return value or None
-
-    def _get_csv_path(self) -> str | None:
-        value = self.csv_entry.get().strip()
         return value or None
 
     def _get_extras_path(self) -> str:

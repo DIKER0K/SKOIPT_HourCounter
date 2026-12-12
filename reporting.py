@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,10 +47,14 @@ def write_teacher_xlsx(xlsx_path: str | Path, teacher: str, lessons: list[dict],
 
     group_totals: dict[str, float] = {}
     lessons_by_group: dict[str, list[dict]] = {}
+    group_subject_totals: dict[str, dict[str, float]] = {}
     for lesson in lessons:
         group_totals.setdefault(lesson["group"], 0.0)
         group_totals[lesson["group"]] += lesson["hours"]
         lessons_by_group.setdefault(lesson["group"], []).append(lesson)
+        subject = lesson["subject"] or "Без предмета"
+        group_subject_totals.setdefault(lesson["group"], {}).setdefault(subject, 0.0)
+        group_subject_totals[lesson["group"]][subject] += lesson["hours"]
 
     bold = Font(bold=True)
     sheet["A1"] = "Преподаватель"
@@ -60,6 +65,20 @@ def write_teacher_xlsx(xlsx_path: str | Path, teacher: str, lessons: list[dict],
     sheet["A2"].font = bold
 
     row = 4
+    sheet.cell(row=row, column=1, value="Группа").font = bold
+    sheet.cell(row=row, column=2, value="Предмет").font = bold
+    sheet.cell(row=row, column=3, value="Часы").font = bold
+    row += 1
+    for index, group_name in enumerate(sorted(group_subject_totals)):
+        fill = PatternFill("solid", fgColor=GROUP_FILL_COLORS[index % len(GROUP_FILL_COLORS)])
+        subject_totals = group_subject_totals[group_name]
+        for subject in sorted(subject_totals):
+            sheet.cell(row=row, column=1, value=group_name).fill = fill
+            sheet.cell(row=row, column=2, value=subject)
+            sheet.cell(row=row, column=3, value=subject_totals[subject])
+            row += 1
+
+    row += 1
     sheet.cell(row=row, column=1, value="Группа").font = bold
     sheet.cell(row=row, column=2, value="Часы").font = bold
     row += 1
@@ -180,12 +199,47 @@ def collect_report_data(file_paths: list[str], extras_path: str = "extras") -> d
     removal_rules = [entry for entry in manual_entries if entry.get("action") == "remove"]
 
     parsed["occurrences"] = apply_removal_rules(parsed["occurrences"], removal_rules)
+    resolve_manual_subjects(manual_occurrences, parsed["occurrences"])
     parsed["occurrences"].extend(manual_occurrences)
     parsed["warnings"].extend(manual_warnings)
     parsed["manual_occurrences"] = manual_occurrences
     parsed["manual_removals"] = removal_rules
     parsed["extras_path"] = Path(extras_path).expanduser().resolve()
     return parsed
+
+
+SUBJECT_CODE_RE = re.compile(r"^(УП|МДК|ПП)\.?\s*(\d{2})\.(\d{2})", re.IGNORECASE)
+
+
+def subject_code(subject: str | None) -> str | None:
+    """Возвращает нормализованный код предмета (например 'УП.05.01') или None."""
+    if not subject:
+        return None
+    match = SUBJECT_CODE_RE.match(subject.strip())
+    if not match:
+        return None
+    return f"{match.group(1).upper()}.{match.group(2)}.{match.group(3)}"
+
+
+def resolve_manual_subjects(manual_occurrences: list[dict[str, Any]], schedule_occurrences: list[dict[str, Any]]) -> None:
+    """Подставляет полное название предмета из расписания, если в extras указан только код."""
+    subjects_by_group: dict[str, list[str]] = {}
+    for occurrence in schedule_occurrences:
+        group = occurrence.get("group")
+        subject = occurrence.get("subject")
+        if group and subject:
+            subjects_by_group.setdefault(group, []).append(subject)
+
+    for entry in manual_occurrences:
+        raw_subject = entry.get("subject")
+        code = subject_code(raw_subject)
+        if not code:
+            continue
+        candidates = subjects_by_group.get(entry.get("group"), [])
+        for candidate in candidates:
+            if subject_code(candidate) == code:
+                entry["subject"] = candidate
+                break
 
 
 def apply_removal_rules(occurrences: list[dict[str, Any]], removal_rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
